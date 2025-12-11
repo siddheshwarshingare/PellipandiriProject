@@ -1,0 +1,150 @@
+{
+  "appPolicies" : {
+    "eula" : "",
+    "policies" : [
+      {
+        "locale" : "en_US",
+        "policyText" : "",
+        "policyURL" : ""
+      }
+    ]
+  },
+  "identifier" : "34ACE461",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+
+  ],
+  "settings" : {
+    "_applicationInternalID" : "6477368359",
+    "_developerTeamID" : "3HBFEJGP26",
+    "_failTransactionsEnabled" : false,
+    "_lastSynchronizedDate" : 766981878.81526697,
+    "_locale" : "en_US",
+    "_storefront" : "USA",
+    "_storeKitErrors" : [
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Load Products"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Purchase"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Verification"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Store Sync"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Subscription Status"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Transaction"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Manage Subscriptions Sheet"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Refund Request Sheet"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Offer Code Redeem Sheet"
+      }
+    ]
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "21597642",
+      "localizations" : [
+
+      ],
+      "name" : "Pasupu Parani",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "19.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "6738953719",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "पसुपु परानी 3 महीने की योजना",
+              "displayName" : "पसुपु परानी",
+              "locale" : "hi"
+            },
+            {
+              "description" : "User can screen & search the profiles on thei",
+              "displayName" : "Pasupu Parani - 3M",
+              "locale" : "en_GB"
+            }
+          ],
+          "productID" : "net.eenadu.pellipandiri.pp_3m",
+          "recurringSubscriptionPeriod" : "P3M",
+          "referenceName" : "Pasupu Parani - 3Months",
+          "subscriptionGroupID" : "21597642",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "29.99",
+          "familyShareable" : false,
+          "groupNumber" : 2,
+          "internalID" : "6743675528",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Pasupu Parani 6 Months",
+              "displayName" : "Pasupu Parani 6 Months",
+              "locale" : "en_GB"
+            }
+          ],
+          "productID" : "net.eenadu.pellipandiri.6months",
+          "recurringSubscriptionPeriod" : "P6M",
+          "referenceName" : "Pasupu Parani 6Months",
+          "subscriptionGroupID" : "21597642",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "520078112889",
+    "project_id": "eenadu-digital",
+    "storage_bucket": "eenadu-digital.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:520078112889:android:69fe31af5451181be23ca8",
+        "android_client_info": {
+          "package_name": "net.eenadu.pellipandiri"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyARG1gwF8DX9sdF-hS7DNfWdIuAupewDsg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

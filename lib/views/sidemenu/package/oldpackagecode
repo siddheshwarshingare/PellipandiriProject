@@ -1,0 +1,1150 @@
+
+
+/**
+ * old codee
+ * // ignore_for_file: use_build_context_synchronously
+
+import 'dart:convert';
+import 'dart:io';
+import 'package:billDeskSDK/sdk.dart';
+import 'package:pellipandiri/models/bdcreateorderresponsemodel.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_easyloading/flutter_easyloading.dart';
+import 'package:hexcolor/hexcolor.dart';
+import 'package:http/http.dart';
+import 'package:pellipandiri/constants/appconstants.dart';
+import 'package:pellipandiri/models/loginsuccessresponse.dart';
+import 'package:pellipandiri/models/packagesresponsemodel.dart';
+import 'package:pellipandiri/models/parsecontactresponsemodel.dart';
+import 'package:pellipandiri/models/uploadimageresponsemodel.dart';
+import 'package:pellipandiri/services/apiconstants.dart';
+import 'package:pellipandiri/services/apierrors.dart';
+import 'package:pellipandiri/services/apiservice.dart';
+import 'package:pellipandiri/services/appsingletonclass.dart';
+import 'package:pellipandiri/services/securestorageservice.dart';
+import 'package:pellipandiri/constants/approutes.dart';
+import 'package:pellipandiri/utils/servertime.dart';
+import 'package:pellipandiri/viewcomponents/ppsubmitbutton.dart';
+import 'package:pellipandiri/l10n/app_localizations.dart';
+import 'package:pellipandiri/views/afterlogin/home/afterloginhomepage.dart';
+import 'package:pellipandiri/views/afterlogin/memberinformation/membersprofileviewscreen.dart';
+import 'package:pellipandiri/views/afterlogin/profile/editprofilescreen.dart';
+import 'package:pellipandiri/views/sidemenu/package/discountcoupon.dart';
+import 'package:pellipandiri/web_view_pay.dart';
+import 'package:super_bullet_list/bullet_list.dart';
+import 'package:quickalert/quickalert.dart';
+import 'package:http/http.dart' as http;
+import 'package:get/get.dart' as goto;
+import 'package:in_app_purchase/in_app_purchase.dart';
+import 'package:pellipandiri/services/inapppurchaseservice.dart';
+
+class PackageItem extends StatefulWidget {
+  final Plan packagePlan;
+
+  const PackageItem({
+    super.key,
+    required this.packagePlan,
+  });
+
+  @override
+  State<PackageItem> createState() => _PackageItemState();
+}
+
+class _PackageItemState extends State<PackageItem> {
+  // Existing variables
+  List<UploadImagesData> uploadedIDProofsList = [];
+  late InAppPurchaseService purchaseService;
+  bool _isStoreAvailable = false;
+  String traceID = getRandomString();
+  String timeStamp = DateTime.now().millisecondsSinceEpoch.toString();
+
+  // Discount related variables
+  DiscountOffer? selectedDiscount;
+  ServerTimeResponse? serverTimeResponse;
+  bool isLoadingServerTime = false;
+
+  @override
+  void initState() {
+    super.initState();
+    debugPrint('Package Item widget');
+    _initializeServerTime();
+  }
+
+  Future<void> _initializeServerTime() async {
+    setState(() {
+      isLoadingServerTime = true;
+    });
+
+    try {
+      final serverTime = await ServerTimeService.getServerTime();
+      final response = ServerTimeResponse.fromServerTime(serverTime);
+
+      setState(() {
+        serverTimeResponse = response;
+        isLoadingServerTime = false;
+      });
+
+      debugPrint('Server time initialized: ${response.serverTime}');
+      debugPrint('Discount active: ${response.isDiscountActive}');
+      debugPrint('Message: ${response.message}');
+    } catch (e) {
+      debugPrint('Error initializing server time: $e');
+      setState(() {
+        isLoadingServerTime = false;
+      });
+    }
+  }
+
+  // Check discount availability using server time
+  Future<ServerTimeResponse> checkDiscountAvailability() async {
+    try {
+      // Refresh server time for accurate check
+      final serverTime = await ServerTimeService.refreshServerTime();
+      final response = ServerTimeResponse.fromServerTime(serverTime);
+
+      setState(() {
+        serverTimeResponse = response;
+      });
+
+      return response;
+    } catch (e) {
+      debugPrint('Error checking discount availability: $e');
+      // Fallback to local time
+      final localTime = DateTime.now();
+      return ServerTimeResponse.fromServerTime(localTime);
+    }
+  }
+
+  double calculateDiscountedAmount(
+      double originalAmount, int discountPercentage) {
+    double discountedAmount =
+        originalAmount - (originalAmount * discountPercentage / 100);
+    // Truncate to 2 decimal places without rounding
+    int factor = 100;
+    return (discountedAmount * factor).truncateToDouble() / factor;
+  }
+
+  // Show Coupon Input Dialog
+  void showCouponInputDialog(ServerTimeResponse serverTimeResponse) {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => CouponInputDialog(
+        packagePlan: widget.packagePlan,
+        serverTimeResponse: serverTimeResponse,
+        onDiscountSelected: (discount) {
+          setState(() {
+            selectedDiscount = discount;
+          });
+          if (discount != null) {
+            debugPrint(
+                'Coupon applied: ${discount.title} - ${discount.discountPercentage}% off');
+          }
+          _proceedWithPurchase();
+        },
+        onNoDiscount: () {
+          setState(() {
+            selectedDiscount = null;
+          });
+          debugPrint('User chose to proceed without coupon');
+          _proceedWithPurchase();
+        },
+      ),
+    );
+  }
+
+  // Modified purchase flow to include coupon input
+  Future<void> _handleBuyNowClick() async {
+    debugPrint('Buy now tapped');
+
+    if (isLoadingServerTime) {
+      EasyLoading.show(status: 'Checking server time...');
+      await Future.delayed(const Duration(seconds: 1));
+      EasyLoading.dismiss();
+    }
+
+    // Check discount availability with fresh server time
+    final discountResponse = await checkDiscountAvailability();
+
+    if (discountResponse.isDiscountActive) {
+      // Show coupon input dialog
+      showCouponInputDialog(discountResponse);
+    } else {
+      // Discount period not active, proceed directly to purchase
+      debugPrint(
+          'Discount not active. Server time: ${discountResponse.serverTime}');
+      debugPrint('Proceeding directly to purchase without coupon dialog');
+
+      setState(() {
+        selectedDiscount = null; // Clear any previously selected discount
+      });
+
+      // Proceed directly to purchase
+      _proceedWithPurchase();
+    }
+  }
+
+  Future<void> _proceedWithPurchase() async {
+    String registeredId =
+        await SecureStorageService().getValueForKey(registrationIdKey);
+    debugPrint('*** \n registeredId ===> $registeredId \n');
+
+    if (registeredId.isEmpty) {
+      Navigator.of(context).pushNamed(AppRoutes().login);
+      return;
+    }
+
+    debugPrint('Lets go to payment');
+    debugPrint('LoggedIn user verified');
+
+    String beforeMemberStatus =
+        PPSingletonClass.instance.loggedInUser!.memberStatus.toString();
+    int memberStatus = int.parse(beforeMemberStatus);
+    String packageid = widget.packagePlan.scId ?? '';
+    debugPrint("Package ID: $packageid");
+
+    if (PPSingletonClass.instance.loggedInUser?.isIdProofVerified == 'Y') {
+      if (memberStatus > 0) {
+        checkParseContacts();
+      } else {
+        String result = await getLocationData(context, registeredId);
+        if (result == "1") {
+          // Calculate final amount with discount
+          double originalAmount =
+              double.parse(widget.packagePlan.schemeAmount ?? '0');
+          double finalAmount = originalAmount;
+
+          if (selectedDiscount != null) {
+            finalAmount = calculateDiscountedAmount(
+                originalAmount, selectedDiscount!.discountPercentage);
+            debugPrint(
+                'Discount applied: ${selectedDiscount!.discountPercentage}% off');
+            debugPrint('Original amount: ₹$originalAmount');
+            debugPrint('Discounted amount: ₹$finalAmount');
+          }
+
+          letsCreateOrderWithBillDesk(
+            packageId: widget.packagePlan.scId ?? '',
+            packagecategory: '1',
+            payableamt: getFormattedAmountForBillDesk(
+                calculateTotalWithGST(finalAmount)),
+            orgamt: getFormattedAmountForBillDesk(finalAmount),
+            packageValidInDays: widget.packagePlan.schemeValidDesc ?? '',
+            addonAmount: '',
+            addonId: '',
+            totalamount: getFormattedAmountForBillDesk(
+                calculateTotalWithGST(finalAmount)),
+          );
+        } else {
+          debugPrint("Location data not found $result");
+        }
+      }
+      debugPrint('LoggedIn user is verified and has premium status');
+    } else {
+      debugPrint('LoggedIn user not yet verified');
+      showConfirmationAlertDialog(
+        context,
+        () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (BuildContext context) => const EditProfileScreen(
+              firstIndex: 3,
+            ),
+          ),
+        ),
+        AppLocalizations.of(context).profileshouldbeverifiedtopurchaseapackage,
+        AppLocalizations.of(context).okcontinue,
+        '',
+      );
+    }
+  }
+
+  // iOS specific purchase flow
+  Future<void> _handleIOSPurchase() async {
+    debugPrint('Buy now tapped for iOS');
+    // Check discount availability first
+    final discountResponse = await checkDiscountAvailability();
+
+    if (!discountResponse.isDiscountActive) {
+      debugPrint(
+          'Discount not active for iOS. Proceeding directly to purchase');
+      setState(() {
+        selectedDiscount = null; // Clear any previously selected discount
+      });
+    }
+
+    String registeredId =
+        await SecureStorageService().getValueForKey(registrationIdKey);
+    debugPrint('*** \n registeredId ===> $registeredId \n');
+
+    if (registeredId.isEmpty) {
+      Navigator.of(context).pushNamed(AppRoutes().login);
+    } else {
+      debugPrint('Lets go to payment iOS');
+      debugPrint('LoggedIn user verified');
+
+      String beforeMemberStatus =
+          PPSingletonClass.instance.loggedInUser!.memberStatus.toString();
+      int memberStatus = int.parse(beforeMemberStatus);
+      String packageid = widget.packagePlan.scId ?? '';
+      debugPrint("Package ID: $packageid");
+
+      if (PPSingletonClass.instance.loggedInUser?.isIdProofVerified == 'Y') {
+        if (memberStatus > 0) {
+          checkParseContacts();
+        } else {
+          debugPrint(
+              "Plan Package Store ID: ${widget.packagePlan.schemeTitle} ${widget.packagePlan.scId}");
+          List<ProductDetails> productsToPurchase = await _initializePurchases(
+            ["net.eenadu.pellipandiri.pp_3m"],
+          );
+          debugPrint(" productsToPurchase length ${productsToPurchase.length}");
+          if (productsToPurchase.isNotEmpty) {
+            debugPrint(
+                "Before opening inapp purchase ${productsToPurchase[0]}");
+            buyProduct(productsToPurchase[0]);
+          } else {
+            debugPrint("No products available for purchase");
+          }
+        }
+        debugPrint('LoggedIn user is verified and has premium status');
+      } else {
+        debugPrint('LoggedIn user not yet verified');
+        showConfirmationAlertDialog(
+          context,
+          () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (BuildContext context) => const EditProfileScreen(
+                firstIndex: 3,
+              ),
+            ),
+          ),
+          AppLocalizations.of(context)
+              .profileshouldbeverifiedtopurchaseapackage,
+          AppLocalizations.of(context).okcontinue,
+          '',
+        );
+      }
+    }
+  }
+
+  // Existing methods
+  Widget packageKeyValue(String keyString, String valueString) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            keyString,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  color: appThemeMerunColor,
+                  fontWeight: FontWeight.w600,
+                ),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            ' :',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  color: appThemeMerunColor,
+                  fontWeight: FontWeight.w600,
+                ),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            valueString,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  color: Colors.black,
+                  fontWeight: FontWeight.w600,
+                ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<List<ProductDetails>> _initializePurchases(
+      List<String> productIds) async {
+    debugPrint('Initializing purchases with product IDs: $productIds');
+    purchaseService = InAppPurchaseService(productIds);
+    _isStoreAvailable = await purchaseService.isStoreAvailable();
+
+    if (_isStoreAvailable) {
+      await purchaseService.fetchProducts();
+      List<ProductDetails> appstoreProducts = purchaseService.products;
+      debugPrint('Fetched products: $appstoreProducts');
+
+      if (appstoreProducts.isNotEmpty) {
+        debugPrint(
+            'Product ID: ${appstoreProducts[0].id}, Price: ${appstoreProducts[0].price}');
+        debugPrint('Product Description: ${appstoreProducts[0].description}');
+        debugPrint('Product Title: ${appstoreProducts[0].title}');
+        debugPrint('Product Price: ${appstoreProducts[0].rawPrice}');
+        return appstoreProducts;
+      } else {
+        debugPrint('Store is not available.');
+        return [];
+      }
+    } else {
+      debugPrint('Store is not available.');
+      return [];
+    }
+  }
+
+  void buyProduct(ProductDetails product) {
+    debugPrint('Buying product: ${product.id}');
+    purchaseService.purchaseProduct(product);
+  }
+
+  Future<bool> getIdProofsPhotos() async {
+    var params = {
+      "img": '5',
+      "register_id": PPSingletonClass.instance.loggedInUser!.registerId!,
+      "profile_id": PPSingletonClass.instance.loggedInUser!.profileId!,
+      "lang": ApiConstants.languageId,
+    };
+
+    final authKey = getHmacHashInBase64FromJSON(params);
+
+    try {
+      final ApiService apiService = ApiService();
+      Response baseResponse = await apiService.post(
+        ApiConstants.getimagesApp,
+        {"type": ApiConstants.clientType, "Authkey": authKey, "params": params},
+      );
+
+      String responseBody = utf8.decoder.convert(baseResponse.bodyBytes);
+      UploadImageResponseModel successResponse =
+          UploadImageResponseModel.fromJson(
+        jsonDecode(responseBody),
+      );
+
+      EasyLoading.dismiss();
+
+      if ((baseResponse.statusCode == 200) && (successResponse.status == 1)) {
+        debugPrint('Success Response');
+        uploadedIDProofsList = [];
+        uploadedIDProofsList = successResponse.data ?? [];
+        return uploadedIDProofsList.isNotEmpty;
+      } else {
+        EasyLoading.dismiss();
+        EasyLoading.showError(
+          successResponse.errorDetails?.first.errorDescription ?? "API Error",
+        );
+        return uploadedIDProofsList.isNotEmpty;
+      }
+    } on AppException catch (error) {
+      EasyLoading.dismiss();
+      EasyLoading.showError(error.toString());
+      return uploadedIDProofsList.isNotEmpty;
+    }
+  }
+
+  double calculateTotalWithGST(double amount) {
+    double calculatedGst = amount * 0.18;
+    double total = amount + calculatedGst;
+    // Truncate to 2 decimal places without rounding
+    int factor = 100;
+    double truncatedTotal = (total * factor).truncateToDouble() / factor;
+    debugPrint('Original total: $total, Truncated total: $truncatedTotal');
+    return truncatedTotal;
+  }
+
+  // Helper method to format amount for BillDesk without rounding
+  String getFormattedAmountForBillDesk(double amount) {
+    // Original amount before truncation
+    debugPrint('Original amount before formatting: $amount');
+
+    // Truncate to 2 decimal places without rounding
+    int factor = 100;
+    double truncatedAmount = (amount * factor).truncateToDouble() / factor;
+    String formattedAmount = truncatedAmount.toString();
+
+    // Ensure it has .00 format for BillDesk
+    if (!formattedAmount.contains('.')) {
+      formattedAmount += '.00';
+    } else if (formattedAmount.split('.')[1].length == 1) {
+      formattedAmount += '0';
+    }
+
+    debugPrint('Formatted amount for BillDesk: $formattedAmount');
+    return formattedAmount;
+  }
+
+  void showFavoriteDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          contentPadding: const EdgeInsets.all(0.0),
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(16.0)),
+          ),
+          content: Container(
+            width: MediaQuery.of(context).size.width * 0.9,
+            height: MediaQuery.of(context).size.width * 0.5,
+            padding:
+                const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  AppLocalizations.of(context)
+                      .fillyourlocationdetailstopurchasethispackage,
+                  style: Theme.of(context)
+                      .textTheme
+                      .titleSmall
+                      ?.copyWith(fontSize: 15),
+                ),
+                const SizedBox(height: 50),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    PPCTextButton(
+                      titleText: AppLocalizations.of(context).yes,
+                      onClick: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) =>
+                                const EditProfileScreen(firstIndex: 0),
+                          ),
+                        );
+                      },
+                      titleColor: Colors.white,
+                      borderColor: appThemeMerunColor,
+                      bgColor: appThemeMerunColor,
+                    ),
+                    PPCTextButton(
+                      titleText: AppLocalizations.of(context).no,
+                      onClick: () {
+                        Navigator.of(context).pop();
+                      },
+                      titleColor: Colors.white,
+                      borderColor: Colors.grey,
+                      bgColor: Colors.grey,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<String> getLocationData(BuildContext context, String rid) async {
+    EasyLoading.show();
+    final params = {"rid": rid};
+    final authKey = getHmacHashInBase64FromJSON(params);
+    debugPrint(params.toString());
+
+    try {
+      final ApiService apiService = ApiService();
+      http.Response baseResponse = await apiService.post(
+        ApiConstants.getLocationData,
+        {
+          "type": ApiConstants.clientType,
+          "Authkey": authKey,
+          "params": params,
+        },
+      );
+
+      debugPrint("Result == ${baseResponse.statusCode}");
+      String responseBody = utf8.decode(baseResponse.bodyBytes);
+      debugPrint("String Response == $responseBody");
+
+      DocumentModel documentModel =
+          DocumentModel.fromJson(jsonDecode(responseBody));
+      debugPrint(documentModel.toString());
+      EasyLoading.dismiss();
+
+      if (baseResponse.statusCode == 200) {
+        if (documentModel.status == 0) {
+          EasyLoading.showError(
+            documentModel.errorDetails?.errorDescription ?? "Unknown Error",
+          );
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => const EditProfileScreen(firstIndex: 0),
+            ),
+          );
+        } else {
+          if ((documentModel.status == 1)) {
+            return "1";
+          } else {
+            debugPrint('Location data: ${documentModel.data}');
+          }
+        }
+      } else {
+        EasyLoading.dismiss();
+        throw Exception('Failed to load data: ${baseResponse.reasonPhrase}');
+      }
+    } catch (e) {
+      EasyLoading.dismiss();
+      debugPrint('Error: $e');
+    }
+    return "0";
+  }
+
+  Future<void> letsCreateOrderWithBillDesk({
+    required String packageId,
+    required String packagecategory,
+    required String payableamt,
+    required String orgamt,
+    required String packageValidInDays,
+    String addonId = '',
+    String addonAmount = '',
+    String totalamount = '',
+  }) async {
+    try {
+      EasyLoading.show();
+      final ApiService apiService = ApiService();
+
+      // Calculate the actual total amount if both package and add-on are present
+      String finalTotalAmount = totalamount;
+      if (addonId.isNotEmpty && addonAmount.isNotEmpty && packagecategory != 'addon') {
+        // If this is a package purchase with an add-on, combine the amounts
+        double packageAmount = double.tryParse(orgamt.replaceAll(',', '')) ?? 0;
+        double addonAmountValue = double.tryParse(addonAmount.replaceAll(',', '')) ?? 0;
+        double totalWithGST = calculateTotalWithGST(packageAmount + addonAmountValue);
+        finalTotalAmount = getFormattedAmountForBillDesk(totalWithGST);
+        debugPrint('Combined package and add-on: Package=$packageAmount, AddOn=$addonAmountValue, Total=$finalTotalAmount');
+      }
+
+      debugPrint(
+          'Profile Id  ${PPSingletonClass.instance.afterLoginHomeData?.basicInfo?.profileid}');
+      debugPrint(
+          'registerId  ${PPSingletonClass.instance.afterLoginHomeData?.basicInfo?.regid}');
+      debugPrint('name  ${PPSingletonClass.instance.loggedInUser?.name}');
+      debugPrint('email  ${PPSingletonClass.instance.loggedInUser?.email}');
+      debugPrint('Package ID: $packageId, Category: $packagecategory, Original: $orgamt, Addon ID: $addonId, Addon Amount: $addonAmount, Total: $finalTotalAmount');
+
+      Response baseResponse = await apiService.getBillDeskAuthToken(
+        packageId: packageId,
+        packagecategory: packagecategory,
+        payableamt: payableamt,
+        orgamt: orgamt,
+        emailId:
+            PPSingletonClass.instance.afterLoginHomeData?.basicInfo?.email ??
+                '',
+        userProfileId: PPSingletonClass
+                .instance.afterLoginHomeData?.basicInfo?.profileid ??
+            '',
+        userRegisterId:
+            PPSingletonClass.instance.afterLoginHomeData?.basicInfo?.regid ??
+                '',
+        userName:
+            PPSingletonClass.instance.afterLoginHomeData?.basicInfo?.name ?? '',
+        packageValidInDays: packageValidInDays,
+        addonId: addonId,
+        addonAmount: addonAmount,
+        totalamount: finalTotalAmount,
+      );
+
+      String responseBody = utf8.decoder.convert(baseResponse.bodyBytes);
+      debugPrint('BD API Response  $responseBody');
+      EasyLoading.dismiss();
+
+      if (baseResponse.statusCode == 200) {
+        BDCreateOrderResponseModel successResponse =
+            BDCreateOrderResponseModel.fromJson(
+          jsonDecode(responseBody),
+        );
+        debugPrint('Success Response  $successResponse');
+        EasyLoading.dismiss();
+        openBillDeskSDK(successResponse);
+      } else {
+        EasyLoading.dismiss();
+        debugPrint('Error Response  $responseBody');
+        EasyLoading.showError(responseBody);
+      }
+    } on AppException catch (error) {
+      EasyLoading.dismiss();
+      EasyLoading.showError(error.toString());
+    }
+  }
+
+  void openBillDeskSDK(BDCreateOrderResponseModel billDeskResponse) async {
+    debugPrint('openBillDeskSDK');
+
+    final flowConfigMap = {
+      "merchantId": billDeskResponse.mercid,
+      "bdOrderId": billDeskResponse.bdorderid,
+      "authToken": billDeskResponse.links[1].headers?.authorization,
+      "childWindow": true,
+      "retryCount": 0,
+      "prefs": {
+        "payment_categories": [
+          "card",
+          "emi",
+          "nb",
+          "upi",
+          "wallets",
+          "qr",
+          "gpay"
+        ],
+      },
+      "netBanking": {
+        "showPopularBanks": "Y",
+        "popularBanks": [
+          "Kotak Bank",
+          "AXIS Bank [Retail]",
+          "HDFC Bank [Retail]",
+          "ICICI Bank [Retail]",
+          "State Bank of India",
+        ]
+      }
+    };
+
+    final sdkConfigMap = {
+      "flowConfig": flowConfigMap,
+      "flowType": "payments",
+      "merchantLogo": ApiConstants.merchantLogo,
+    };
+
+    final responseHandler = ResponseHandler()
+      ..onTransactionResponseCallback = (txnInfo) {
+        debugPrint(
+            'Transaction response received: $txnInfo ${txnInfo.txnInfoMap["orderId"]}');
+        final txnInfoResponse = TxnInfoMapModel.fromJson(txnInfo.txnInfoMap);
+
+        if (txnInfoResponse.isCancelledByUser) {
+          QuickAlert.show(
+            context: context,
+            type: QuickAlertType.error,
+            title: 'Oops...',
+            text: 'Transaction is cancelled by user',
+          );
+        } else {
+          getTransactionStatusAPI(txnInfoResponse.orderId);
+        }
+      }
+      ..onErrorCallback = (sdkError) {
+        debugPrint('Error occurred: $sdkError ${sdkError.msg}');
+        EasyLoading.showError(
+          'Sorry, something went wrong \n ${sdkError.SDK_ERROR} \n ${sdkError.msg}',
+        );
+      };
+
+    final sdkConfig = SdkConfig(
+      sdkConfigJson: SdkConfiguration.fromJson(sdkConfigMap),
+      responseHandler: responseHandler,
+      isDevModeAllowed: true,
+      isJailBreakAllowed: true,
+      isUATEnv: false,
+    );
+
+    SDKWebView.openSDKWebView(sdkConfig);
+  }
+
+  Future<void> getTransactionStatusAPI(String orderId) async {
+    var params = {
+      "reg_id":
+          PPSingletonClass.instance.afterLoginHomeData?.basicInfo?.regid ?? '',
+      "orderid": orderId,
+      "lang": ApiConstants.languageId,
+    };
+
+    final authKey = getHmacHashInBase64FromJSON(params);
+
+    try {
+      EasyLoading.show();
+      final ApiService apiService = ApiService();
+      Response baseResponse = await apiService.post(
+        ApiConstants.getTrasactionStatus,
+        {"type": ApiConstants.clientType, "Authkey": authKey, "params": params},
+      );
+
+      String responseBody = utf8.decoder.convert(baseResponse.bodyBytes);
+      TransactionStatusResponseModel successResponse =
+          TransactionStatusResponseModel.fromJson(
+        jsonDecode(responseBody),
+      );
+
+      EasyLoading.dismiss();
+
+      if ((baseResponse.statusCode == 200) && (successResponse.status == 1)) {
+        debugPrint('Success Response');
+        if (successResponse.transactionData.status == "success") {
+          QuickAlert.show(
+            context: context,
+            type: QuickAlertType.success,
+            text: 'Transaction Completed Successfully!',
+          );
+        } else {
+          EasyLoading.showError(successResponse.message);
+        }
+      } else {
+        EasyLoading.showError(successResponse.message);
+      }
+    } on AppException catch (error) {
+      EasyLoading.dismiss();
+      EasyLoading.showError(error.toString());
+    }
+  }
+
+  void afterTransactionSuccessAction(UserModel userData) async {
+    var storageService = SecureStorageService();
+    storageService.saveValueForKey(
+        registrationIdKey, userData.registerId ?? '');
+    storageService.saveValueForKey(profileIdKey, userData.profileId ?? '');
+    storageService.saveValueForKey(userInfo, jsonEncode(userData));
+
+    PPSingletonClass.instance.loggedInUser = userData;
+
+    await Future.delayed(const Duration(seconds: 2), () {});
+    EasyLoading.dismiss();
+    gotoafterloginhome(userData);
+  }
+
+  void gotoafterloginhome(UserModel userData) {
+    debugPrint('gotoafterloginhome');
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute<void>(
+        builder: (BuildContext context) =>
+            AfterLoginHomePage(userData: userData),
+      ),
+      (route) => false,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 4.0),
+            height: 400.0,
+            width: 256.0,
+            child: Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: const BorderRadius.all(Radius.circular(36)),
+                border: Border.all(
+                  color: appThemeYellowBgColor,
+                  width: 2,
+                  style: BorderStyle.solid,
+                ),
+              ),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20.0, vertical: 6.0),
+                child: Column(
+                  children: [
+                    const SizedBox(height: 12.0),
+
+                    // Show coupon applied indicator if discount is active
+                    // if (selectedDiscount != null)
+                    //   Container(
+                    //     margin: const EdgeInsets.only(bottom: 8),
+                    //     padding: const EdgeInsets.symmetric(
+                    //         horizontal: 8, vertical: 4),
+                    //     decoration: BoxDecoration(
+                    //       gradient: LinearGradient(
+                    //         colors: [
+                    //           selectedDiscount!.backgroundColor,
+                    //           selectedDiscount!.backgroundColor.withValues(alpha: .8)
+                    //         ],
+                    //       ),
+                    //       borderRadius: BorderRadius.circular(12),
+                    //     ),
+                    //     child: Row(
+                    //       mainAxisSize: MainAxisSize.min,
+                    //       children: [
+                    //         const Icon(
+                    //           Icons.local_offer,
+                    //           color: Colors.white,
+                    //           size: 16,
+                    //         ),
+                    //         const SizedBox(width: 4),
+                    //         Text(
+                    //           '${selectedDiscount!.title} APPLIED!',
+                    //           style: const TextStyle(
+                    //             color: Colors.white,
+                    //             fontSize: 10,
+                    //             fontWeight: FontWeight.bold,
+                    //           ),
+                    //         ),
+                    //       ],
+                    //     ),
+                    //   ),
+
+                    packageKeyValue(
+                      AppLocalizations.of(context).duration,
+                      widget.packagePlan.schemeValidDesc ?? '',
+                    ),
+                    packageKeyValue(
+                      AppLocalizations.of(context).price,
+                      selectedDiscount != null
+                          ? '₹ ${calculateDiscountedAmount(double.parse(widget.packagePlan.schemeAmount ?? '0'), selectedDiscount!.discountPercentage).toStringAsFixed(2)} (${selectedDiscount!.discountPercentage}% off)'
+                          : '₹ ${widget.packagePlan.afterdiscountamtinr}',
+                    ),
+                    packageKeyValue(
+                      AppLocalizations.of(context).contacts,
+                      widget.packagePlan.contactLimit ?? '',
+                    ),
+                    const SizedBox(height: 8.0),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        child: SuperBulletList(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          isOrdered: true,
+                          customBullet: Icon(
+                            Icons.check_circle,
+                            color: appThemeMerunColor,
+                            size: 16.0,
+                          ),
+                          gap: 6.0,
+                          items: List.generate(
+                            widget.packagePlan.schemeDetails!
+                                .where((detail) => detail.trim().isNotEmpty)
+                                .length,
+                            (index) => Text(
+                              widget.packagePlan.schemeDetails!
+                                  .where((detail) => detail.trim().isNotEmpty)
+                                  .elementAt(index),
+                              textAlign: TextAlign.justify,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(
+                                    color: Colors.black,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    // Buy Now button with platform check
+                    (Platform.isAndroid)
+                        ? PPCTextButton(
+                            titleText: AppLocalizations.of(context).buynow,
+                            onClick: _handleBuyNowClick,
+                            titleColor: Colors.white,
+                            borderColor: HexColor('43C14B'),
+                            bgColor: HexColor('43C14B'),
+                          )
+                        : PPCTextButton(
+                            titleText: AppLocalizations.of(context).buynow,
+                            onClick: _handleIOSPurchase,
+                            titleColor: Colors.white,
+                            borderColor: HexColor('43C14B'),
+                            bgColor: HexColor('43C14B'),
+                          ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> checkParseContacts() async {
+    debugPrint("Rid == ${PPSingletonClass.instance.loggedInUser?.registerId}");
+    EasyLoading.show();
+    final params = {"rid": PPSingletonClass.instance.loggedInUser?.registerId};
+    final authKey = getHmacHashInBase64FromJSON(params);
+    debugPrint(params.toString());
+
+    try {
+      final ApiService apiService = ApiService();
+      http.Response baseResponse = await apiService.post(
+        ApiConstants.parseContact,
+        {
+          "type": ApiConstants.clientType,
+          "Authkey": authKey,
+          "params": params,
+        },
+      );
+
+      debugPrint("Result == ${baseResponse.statusCode}");
+      String responseBody = utf8.decoder.convert(baseResponse.bodyBytes);
+      debugPrint("String Response == $responseBody");
+
+      ParseContactResponseModel successResponse =
+          ParseContactResponseModel.fromJson(jsonDecode(responseBody));
+      debugPrint(responseBody);
+      EasyLoading.dismiss();
+
+      if (baseResponse.statusCode == 200) {
+        if (successResponse.status == 1) {
+          debugPrint(
+              'Success Response: User has used 50% or more of the contact limit.');
+
+          // Calculate final amount with discount
+          double originalAmount =
+              double.parse(widget.packagePlan.schemeAmount ?? '0');
+          double finalAmount = originalAmount;
+
+          if (selectedDiscount != null) {
+            finalAmount = calculateDiscountedAmount(
+                originalAmount, selectedDiscount!.discountPercentage);
+          }
+
+          letsCreateOrderWithBillDesk(
+            packageId: widget.packagePlan.scId ?? '',
+            packagecategory: '1',
+            payableamt: getFormattedAmountForBillDesk(
+                calculateTotalWithGST(finalAmount)),
+            orgamt: getFormattedAmountForBillDesk(finalAmount),
+            packageValidInDays: widget.packagePlan.schemeValidDesc ?? '',
+            addonAmount: '',
+            addonId: '',
+            totalamount: getFormattedAmountForBillDesk(
+                calculateTotalWithGST(finalAmount)),
+          );
+        } else {
+          EasyLoading.showError(successResponse.errorDetails?.first.s1 ?? "");
+        }
+      } else {
+        EasyLoading.showError("API Error: ${baseResponse.statusCode}");
+      }
+    } catch (e) {
+      EasyLoading.dismiss();
+      EasyLoading.showError(e.toString());
+    }
+  }
+}
+
+// Existing classes remain the same...
+Future<void> webViewPayment(String packageid) async {
+  debugPrint("Rid == ${PPSingletonClass.instance.loggedInUser?.registerId}");
+  EasyLoading.show();
+  final params = {
+    "rid": PPSingletonClass.instance.loggedInUser?.registerId,
+    "pid": PPSingletonClass.instance.loggedInUser?.profileId,
+    "package": packageid,
+  };
+  final authKey = getHmacHashInBase64FromJSON(params);
+  debugPrint(params.toString());
+
+  try {
+    final ApiService apiService = ApiService();
+    http.Response baseResponse = await apiService.post(
+      ApiConstants.weburl,
+      {
+        "type": ApiConstants.clientType,
+        "Authkey": authKey,
+        "params": params,
+      },
+    );
+
+    debugPrint("Result == ${baseResponse.statusCode}");
+    String responseBody = utf8.decoder.convert(baseResponse.bodyBytes);
+    debugPrint("String Response == $responseBody");
+
+    WebView successResponse = WebView.fromJson(jsonDecode(responseBody));
+    debugPrint(responseBody);
+    EasyLoading.dismiss();
+
+    if (baseResponse.statusCode == 200) {
+      if (successResponse.status == 1) {
+        debugPrint('Redirect to website');
+        String url = successResponse.data!.first;
+        goto.Get.to(() => WebViewScreen(url: url));
+      } else {
+        EasyLoading.showError(successResponse.errorDetails?.first.s1 ?? "");
+      }
+    } else {
+      EasyLoading.showError("API Error: ${baseResponse.statusCode}");
+    }
+  } catch (e) {
+    EasyLoading.dismiss();
+    EasyLoading.showError(e.toString());
+  }
+}
+
+class WebView {
+  int? status;
+  List<dynamic>? errorDetails;
+  List<String>? data;
+
+  WebView(
+      {this.status, this.errorDetails, this.data, required String initialUrl});
+
+  WebView.fromJson(Map<String, dynamic> json) {
+    status = json['status'];
+    if (json['errorDetails'] != null) {
+      errorDetails = [];
+      json['errorDetails'].forEach((v) {
+        errorDetails!.add(v);
+      });
+    }
+    data = json['data'].cast<String>();
+  }
+
+  Map<String, dynamic> toJson() {
+    final Map<String, dynamic> data = <String, dynamic>{};
+    data['status'] = status;
+    if (errorDetails != null) {
+      data['errorDetails'] = errorDetails!.map((v) => v).toList();
+    }
+    data['data'] = this.data;
+    return data;
+  }
+}
+
+class DocumentModel {
+  int? status;
+  ErrorDetailst? errorDetails;
+  List<String>? data;
+
+  DocumentModel({this.status, this.errorDetails, this.data});
+
+  DocumentModel.fromJson(Map<String, dynamic> json) {
+    status = json['status'];
+    if (json['errorDetails'] is Map<String, dynamic>) {
+      errorDetails = ErrorDetailst.fromJson(json['errorDetails']);
+    } else {
+      errorDetails = null;
+    }
+    if (json['data'] != null) {
+      data = <String>[];
+      for (var v in json['data']) {
+        data!.add(v.toString());
+      }
+    }
+  }
+
+  Map<String, dynamic> toJson() {
+    final Map<String, dynamic> jsonData = <String, dynamic>{};
+    jsonData['status'] = status;
+    if (errorDetails != null) {
+      jsonData['errorDetails'] = errorDetails!.toJson();
+    }
+    if (data != null) {
+      jsonData['data'] = data!;
+    }
+    return jsonData;
+  }
+}
+
+class ErrorDetailst {
+  String? errorCode;
+  String? errorDescription;
+
+  ErrorDetailst({this.errorCode, this.errorDescription});
+
+  ErrorDetailst.fromJson(Map<String, dynamic> json) {
+    errorCode = json['errorCode'];
+    errorDescription = json['errorDescription'];
+  }
+
+  Map<String, dynamic> toJson() {
+    final Map<String, dynamic> data = <String, dynamic>{};
+    data['errorCode'] = errorCode;
+    data['errorDescription'] = errorDescription;
+    return data;
+  }
+}
+
+ */
